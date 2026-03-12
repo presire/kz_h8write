@@ -110,7 +110,7 @@ static int parse_record(mot_t *p, const char *txt)
      * その次の２バイトはレコードに含まれるアドレスからチェックサムまでのデータバイト数である。
      * ここでバイト数とテキスト長を比較して正当なレコードであることを検証する。
      */
-    const int datlen = (get_hex_num(txt[2]) * 0x10) + (get_hex_num(txt[3] * 0x01));
+    const int datlen = (get_hex_num(txt[2]) * 0x10) + (get_hex_num(txt[3]) * 0x01);
     if ((datlen * 2) != txtlen - 4) {
         return -4;
     }
@@ -127,7 +127,7 @@ static int parse_record(mot_t *p, const char *txt)
      */
     unsigned char chksum = datlen;
     for (int i = 0; i < datlen; i++) {
-        buf[i] = (get_hex_num(txt[4 + (i * 2)]) * 0x10) + (get_hex_num(txt[5 + (i * 2)] * 0x01));
+        buf[i] = (get_hex_num(txt[4 + (i * 2)]) * 0x10) + (get_hex_num(txt[5 + (i * 2)]) * 0x01);
         if (i < datlen - 1) {
             chksum += buf[i];
         }
@@ -281,8 +281,11 @@ int mot_read(const char *filename, mot_t *p)
 
     /*
      * ファイルをクローズする。
+     * 標準入力の場合はクローズしない。
      */
-    fclose(fp);
+    if (filename != NULL) {
+        fclose(fp);
+    }
     return 0;
 }
 

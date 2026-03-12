@@ -89,7 +89,11 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
     /*
      * ポートを開く.
      */
-    strcpy(s->devfile, devfile);
+    if (devfile == NULL) {
+        free(s);
+        return NULL;
+    }
+    snprintf(s->devfile, sizeof(s->devfile), "%s", devfile);
     s->fd = open(devfile, O_RDWR | O_NOCTTY | O_NDELAY);
     if (s->fd < 0) {
         free(s);

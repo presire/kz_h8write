@@ -59,6 +59,22 @@ serial.h            シリアルポートライブラリのインターフェー
  バージョン番号の更新漏れを修正した。
  書き込み最終アドレス計算のバグを修正した。
 
+2026/03/12 Version 0.2.2
+ MOTファイルパーサー(mot.c)およびメイン処理(kz_h8write.c)、
+ シリアルポート制御(serial_linux.c)に存在する不具合を修正。
+
+ - mot.c: get_hex_num()呼び出し時の括弧位置の誤りを修正 (113行目, 130行目)
+   修正前: get_hex_num(txt[n] * 0x01) — 文字のASCII値に対して乗算してからget_hex_numに渡していた
+   修正後: get_hex_num(txt[n]) * 0x01 — get_hex_numで16進変換した結果に対して乗算する
+
+ - mot.c: 標準入力(stdin)からの読み込み時にfclose(stdin)を呼び出していた問題を修正
+   標準入力の場合はクローズしないように条件分岐を追加
+
+ - kz_h8write.c: strcpy/strcatによるバッファオーバーフローの潜在的リスクを
+   snprintf に置き換えて安全性を向上 (optparse_callback, main関数)
+
+ - serial_linux.c: devfileのNULLチェックを追加し、strcpyをsnprintfに置き換え
+
 =======================================
  謝辞
 =======================================

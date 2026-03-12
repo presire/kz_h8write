@@ -627,8 +627,7 @@ int optparse_callback(const char option, const char *argument, void *extobj)
      */
     switch (option) {
         case '3':
-            strcpy(USER_OPTION_CPU_NAME(user_option), "3");
-            strcat(USER_OPTION_CPU_NAME(user_option), argument);
+            snprintf(USER_OPTION_CPU_NAME(user_option), BUFSIZ, "3%s", argument);
             break;
         case 'F':
         case 'f':
@@ -712,8 +711,8 @@ int main(int argc, char **argv)
     /*
      * 与えられた引数の最後の二つは、それぞれMOTファイルとシリアルポート名であるという仮定。
      */
-    strcpy(USER_OPTION_MOT_FILE(&user_option), argv[argc - 2]);
-    strcpy(USER_OPTION_SERIAL_PORT(&user_option), argv[argc - 1]);
+    snprintf(USER_OPTION_MOT_FILE(&user_option), BUFSIZ, "%s", argv[argc - 2]);
+    snprintf(USER_OPTION_SERIAL_PORT(&user_option), BUFSIZ, "%s", argv[argc - 1]);
 
     /*
      * デバッグ用の出力。
