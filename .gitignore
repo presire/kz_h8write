@@ -1,0 +1,47 @@
+# Object files
+*.o
+*.obj
+
+# Executables
+*.exe
+*.out
+kz_h8write
+motdump
+
+# Libraries
+*.a
+*.lib
+*.so
+*.dll
+
+# Debug files
+*.dSYM/
+*.pdb
+*.ilk
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+Debug/
+Release/
+x64/
+x86/
+ipch/
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+
+# Build output
+bin/
+obj/
+
+# Doxygen output
+doxygen/
+html/
+latex/
+
+# OS files
+.DS_Store
+Thumbs.db
