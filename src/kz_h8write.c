@@ -69,6 +69,8 @@ typedef struct {
     int cpu_freq;               /**< CPU周波数。 */
     char mot_file[BUFSIZ];      /**< MOTファイル名。NULLなら標準入力。 */
     char serial_port[BUFSIZ];   /**< シリアルポート名。 */
+    int baudrate;               /**< ボーレート。 */
+    int verify;                 /**< ベリファイフラグ。 */
     int version;                /**< バージョンフラグ。 */
     int help;                   /**< ヘルプフラグ。 */
     int debug;                  /**< デバッグフラグ。 */
@@ -79,6 +81,8 @@ typedef struct {
 #define USER_OPTION_CPU_FREQ(P)     ((P)->cpu_freq)
 #define USER_OPTION_MOT_FILE(P)     ((P)->mot_file)
 #define USER_OPTION_SERIAL_PORT(P)  ((P)->serial_port)
+#define USER_OPTION_BAUDRATE(P)     ((P)->baudrate)
+#define USER_OPTION_VERIFY(P)       ((P)->verify)
 #define USER_OPTION_VERSION(P)      ((P)->version)
 #define USER_OPTION_HELP(P)         ((P)->help)
 #define USER_OPTION_DEBUG(P)        ((P)->debug)
@@ -105,6 +109,66 @@ enum ErrorCode inquiry_clockmode(SERIAL *serial);
 enum ErrorCode select_clockmode(SERIAL *serial);
 enum ErrorCode select_bitrate(SERIAL *serial, const int baudrate, const int clock_mhz);
 enum ErrorCode program(SERIAL *serial);
+enum ErrorCode program_end(SERIAL *serial);
+enum ErrorCode verify(SERIAL *serial);
+
+/**
+ * @brief エラーコードに対応するメッセージ文字列を返す。
+ * @param ec エラーコード。
+ * @return エラーメッセージ文字列。
+ */
+static const char *error_to_string(enum ErrorCode ec)
+{
+    switch (ec) {
+        case NoError:
+            return "No error";
+        case SerialOpenError:
+            return "Serial port open failed";
+        case SerialWriteError:
+            return "Serial port write failed";
+        case InvalidPrimaryResponseCode:
+            return "Invalid primary response during bitrate detection";
+        case NoPrimaryResponseCode:
+            return "No response from target device";
+        case InvalidSecondaryResponseCode:
+            return "Invalid secondary response (expected 0xE6)";
+        case NoSecondaryResponseCode:
+            return "No secondary response after 0x55";
+        case UnsupportedDevice:
+            return "Unsupported device or invalid response";
+        case UnmatchedDeviceCode:
+            return "Device code mismatch";
+        case UnsupportedClockMode:
+            return "Unsupported clock mode";
+        case UnmatchedClockMode:
+            return "Clock mode mismatch";
+        case InvalidBitrate:
+            return "Invalid bitrate or negotiation failed";
+        case WriteEraseFail:
+            return "Write/erase operation failed";
+        case VerifyFail:
+            return "Verify failed - written data mismatch";
+        default:
+            return "Unknown error";
+    }
+}
+
+/**
+ * @brief ボーレート整数値をSerialBaud列挙型に変換する。
+ * @param baudrate ボーレート整数値。
+ * @return SerialBaud列挙型の値。
+ */
+static enum SerialBaud baudrate_to_enum(int baudrate)
+{
+    switch (baudrate) {
+        case 2400:  return SerialBaud2400;
+        case 4800:  return SerialBaud4800;
+        case 9600:  return SerialBaud9600;
+        case 19200: return SerialBaud19200;
+        case 38400: return SerialBaud38400;
+        default:    return SerialBaud19200;
+    }
+}
 
 /**
  * @brief motモジュールのコールバック関数。
@@ -118,6 +182,10 @@ void mot_callback(
         const unsigned char *buf,
         const int siz)
 {
+    if (siz < 0 || (addr + siz) > sizeof(memory_image)) {
+        fprintf(stderr, "MOT file error: address 0x%08X + size %d exceeds memory image boundary\n", addr, siz);
+        exit(EXIT_FAILURE);
+    }
     unsigned int lastaddr = addr + siz;
     for (int i = 0; i < siz; i++) {
         memory_image[addr + i] = buf[i];
@@ -376,7 +444,9 @@ enum ErrorCode select_device(SERIAL *serial, const uint32_t devcode)
     buf[1] = devcode >> (8 * 2);
     buf[2] = devcode >> (8 * 1);
     buf[3] = devcode >> (8 * 0);
-    write_request(serial, 0x10, buf, sizeof(buf));
+    if (write_request(serial, 0x10, buf, sizeof(buf)) != 0) {
+        return SerialWriteError;
+    }
     c = com_getc(serial);
     if (c != 0x06) {
         /*
@@ -471,7 +541,8 @@ enum ErrorCode select_bitrate(
 }
 
 /**
- * @brief 書き込み消去ステータス遷移(0x40)を実行する。
+ * @brief 書き込み消去ステータス遷移(0x40)と128バイト書き込みを実行する。
+ * @details 書き込み終了コマンドは送信しない。program_end()で送信する。
  *
  * @param serial シリアルハンドラ。
  *
@@ -535,8 +606,11 @@ enum ErrorCode program(SERIAL *serial)
     /*
      * 128バイト書き込みを実行する。
      */
-    fprintf(stderr, "Programming:");
-    for (int i = 0; i < (int)ROUND_OUT(memory_lastaddr, 128); i += 128) {
+    const int total_bytes = (int)ROUND_OUT(memory_lastaddr, 128);
+    const int total_blocks = total_bytes / 128;
+    int block_num = 0;
+    fprintf(stderr, "Programming: 0%%");
+    for (int i = 0; i < total_bytes; i += 128) {
         unsigned char buf[256];
         unsigned char chksum = 0;
         buf[0] = 0x50;
@@ -552,6 +626,7 @@ enum ErrorCode program(SERIAL *serial)
         }
         buf[128 + 5] = -chksum;
         if (serial_write(serial, buf, 128 + 6) != 0) {
+            fprintf(stderr, "\n");
             return WriteEraseFail;
         }
         /*
@@ -569,51 +644,121 @@ enum ErrorCode program(SERIAL *serial)
          * 書き込みにも成功してしまうかもしれない。
          */
         const int POLL_N_WRITE = (3000 / SERIAL_TIMEOUT_MS);
-        for (int i = 0; i < POLL_N_WRITE; i++) {
+        for (int k = 0; k < POLL_N_WRITE; k++) {
             c = com_getc(serial);
             if (c == 0x06) {
                 break;
             }
-            fprintf(stderr, ":");
         }
         if (c != 0x06) {
             /*
              * ACKでない場合、続けてエラーコードが返る。
              */
             c = com_getc(serial);
+            fprintf(stderr, "\nWrite failed at address 0x%08X\n", i);
             return WriteEraseFail;
         }
-        fprintf(stderr, ".");
+        block_num++;
+        int percent = block_num * 100 / total_blocks;
+        fprintf(stderr, "\rProgramming: %d%% (%d/%d blocks)", percent, block_num, total_blocks);
     }
     fprintf(stderr, "\n");
 
-    /*
-     * 書き込み終了コマンドを送信する。
-     */
-    {
-        unsigned char buf[32];
-        unsigned char chksum = 0;
-        buf[0] = 0x50;
-        buf[1] = 0xff;
-        buf[2] = 0xff;
-        buf[3] = 0xff;
-        buf[4] = 0xff;
-        for (int i = 0; i < 5; i++) {
-            chksum += buf[i];
-        }
-        buf[5] = -chksum;
-        if (serial_write(serial, buf, 6) != 0) {
-            return WriteEraseFail;
-        }
-        c = com_getc(serial);
-        if (c != 0x06) {
-            /*
-             * ACKでない場合、続けてエラーコードが返る。
-             */
-            c = com_getc(serial);
-            return WriteEraseFail;
-        }
+    return NoError;
+}
+
+/**
+ * @brief 書き込み終了コマンド(0x50 + 0xFFFFFFFF)を送信する。
+ *
+ * @param serial シリアルハンドラ。
+ *
+ * @return エラーコード。
+ */
+enum ErrorCode program_end(SERIAL *serial)
+{
+    unsigned char buf[32];
+    unsigned char chksum = 0;
+    unsigned char c;
+    buf[0] = 0x50;
+    buf[1] = 0xff;
+    buf[2] = 0xff;
+    buf[3] = 0xff;
+    buf[4] = 0xff;
+    for (int i = 0; i < 5; i++) {
+        chksum += buf[i];
     }
+    buf[5] = -chksum;
+    if (serial_write(serial, buf, 6) != 0) {
+        return WriteEraseFail;
+    }
+    c = com_getc(serial);
+    if (c != 0x06) {
+        /*
+         * ACKでない場合、続けてエラーコードが返る。
+         */
+        c = com_getc(serial);
+        return WriteEraseFail;
+    }
+    return NoError;
+}
+
+/**
+ * @brief 書き込みベリファイを実行する。
+ * @details 書き込んだデータと同じデータをベリファイコマンド(0x51)で送信し、
+ * デバイス側でフラッシュメモリの内容と比較する。
+ * ベリファイはprogram()の後、program_end()の前に呼び出す。
+ *
+ * @param serial シリアルハンドラ。
+ *
+ * @return エラーコード。
+ */
+enum ErrorCode verify(SERIAL *serial)
+{
+    unsigned char c;
+
+    const int total_bytes = (int)ROUND_OUT(memory_lastaddr, 128);
+    const int total_blocks = total_bytes / 128;
+    int block_num = 0;
+
+    fprintf(stderr, "Verifying: 0%%");
+    for (int i = 0; i < total_bytes; i += 128) {
+        unsigned char buf[256];
+        unsigned char chksum = 0;
+        buf[0] = 0x51;
+        buf[1] = i >> 24;
+        buf[2] = i >> 16;
+        buf[3] = i >>  8;
+        buf[4] = i >>  0;
+        for (int j = 0; j < 128; j++) {
+            buf[5 + j] = memory_image[i + j];
+        }
+        for (int j = 0; j < 128 + 5; j++) {
+            chksum += buf[j];
+        }
+        buf[128 + 5] = -chksum;
+        if (serial_write(serial, buf, 128 + 6) != 0) {
+            fprintf(stderr, "\n");
+            return VerifyFail;
+        }
+
+        const int POLL_N_VERIFY = (3000 / SERIAL_TIMEOUT_MS);
+        for (int k = 0; k < POLL_N_VERIFY; k++) {
+            c = com_getc(serial);
+            if (c == 0x06) {
+                break;
+            }
+        }
+        if (c != 0x06) {
+            c = com_getc(serial);
+            fprintf(stderr, "\nVerify failed at address 0x%08X\n", i);
+            return VerifyFail;
+        }
+
+        block_num++;
+        int percent = block_num * 100 / total_blocks;
+        fprintf(stderr, "\rVerifying: %d%% (%d/%d blocks)", percent, block_num, total_blocks);
+    }
+    fprintf(stderr, "\n");
 
     return NoError;
 }
@@ -634,6 +779,16 @@ int optparse_callback(const char option, const char *argument, void *extobj)
             if (sscanf(argument, "%i", &USER_OPTION_CPU_FREQ(user_option)) != 1) {
                 USER_OPTION_ERROR(user_option) = 1;
             }
+            break;
+        case 'B':
+        case 'b':
+            if (sscanf(argument, "%i", &USER_OPTION_BAUDRATE(user_option)) != 1) {
+                USER_OPTION_ERROR(user_option) = 1;
+            }
+            break;
+        case 'Y':
+        case 'y':
+            USER_OPTION_VERIFY(user_option) = 1;
             break;
         case 'V':
         case 'v':
@@ -674,6 +829,7 @@ int main(int argc, char **argv)
             VERSION_MINOR,
             VERSION_RELEASE);
     fprintf(stderr, " Copyright(C) 2011-2012 Shinichiro Nakamura\n");
+    fprintf(stderr, " Modified by Presire, 2026\n");
     fprintf(stderr, "=================================================\n");
 
     /*
@@ -683,6 +839,8 @@ int main(int argc, char **argv)
     USER_OPTION_CPU_FREQ(&user_option)    = 20;
     strcpy(USER_OPTION_MOT_FILE(&user_option), "");
     strcpy(USER_OPTION_SERIAL_PORT(&user_option), "");
+    USER_OPTION_BAUDRATE(&user_option)    = 19200;
+    USER_OPTION_VERIFY(&user_option)      = 0;
     USER_OPTION_VERSION(&user_option)     = 0;
     USER_OPTION_HELP(&user_option)        = 0;
     USER_OPTION_DEBUG(&user_option)       = 0;
@@ -700,8 +858,10 @@ int main(int argc, char **argv)
             || USER_OPTION_VERSION(&user_option) || USER_OPTION_HELP(&user_option)) {
         fprintf(stderr, "%s [options...] [mot file] [interface]\n", argv[0]);
         fprintf(stderr, "\n");
-        fprintf(stderr, " Target CPU        : -3069        (Default:3069)\n");
-        fprintf(stderr, " Target Frequency  : -f[20 | 25]  (Default:20)\n");
+        fprintf(stderr, " Target CPU        : -3069              (Default:3069)\n");
+        fprintf(stderr, " Target Frequency  : -f[20 | 25]        (Default:20)\n");
+        fprintf(stderr, " Baudrate          : -b[9600|19200|38400] (Default:19200)\n");
+        fprintf(stderr, " Verify            : -y\n");
         fprintf(stderr, " Version           : -v\n");
         fprintf(stderr, " Help              : -h\n");
         fprintf(stderr, " Debug             : -d\n");
@@ -715,13 +875,26 @@ int main(int argc, char **argv)
     snprintf(USER_OPTION_SERIAL_PORT(&user_option), BUFSIZ, "%s", argv[argc - 1]);
 
     /*
+     * ボーレートの検証。
+     */
+    {
+        int br = USER_OPTION_BAUDRATE(&user_option);
+        if (br != 9600 && br != 19200 && br != 38400) {
+            fprintf(stderr, "Unsupported baudrate: %d (supported: 9600, 19200, 38400)\n", br);
+            exit(1);
+        }
+    }
+
+    /*
      * デバッグ用の出力。
      */
     if (USER_OPTION_DEBUG(&user_option)) {
         fprintf(stderr, "Target CPU       : %s\n", USER_OPTION_CPU_NAME(&user_option));
         fprintf(stderr, "Target Frequency : %d\n", USER_OPTION_CPU_FREQ(&user_option));
+        fprintf(stderr, "Baudrate         : %d\n", USER_OPTION_BAUDRATE(&user_option));
+        fprintf(stderr, "Verify           : %s\n", USER_OPTION_VERIFY(&user_option) ? "yes" : "no");
         fprintf(stderr, "MOT File         : %s\n", USER_OPTION_MOT_FILE(&user_option));
-        fprintf(stderr, "Seiral Port      : %s\n", USER_OPTION_SERIAL_PORT(&user_option));
+        fprintf(stderr, "Serial Port      : %s\n", USER_OPTION_SERIAL_PORT(&user_option));
     }
 
     /*
@@ -747,7 +920,7 @@ int main(int argc, char **argv)
     /*
      * メモリイメージを初期化する。
      */
-    for (int i = 0; i < sizeof(memory_image); i++) {
+    for (int i = 0; i < (int)sizeof(memory_image); i++) {
         memory_image[i] = 0xff;
     }
 
@@ -757,16 +930,19 @@ int main(int argc, char **argv)
     mot_t mot;
     mot.cb_data = mot_callback;
     if (mot_read(USER_OPTION_MOT_FILE(&user_option), &mot) != 0) {
-        fprintf(stderr, "file read error\n");
+        fprintf(stderr, "MOT file read error: %s\n", USER_OPTION_MOT_FILE(&user_option));
         exit(1);
     }
+    fprintf(stderr, "MOT file read: %d bytes loaded.\n", memory_lastaddr);
 
     /*
      * シリアルポートをオープンする。
      */
-    serial = serial_open(USER_OPTION_SERIAL_PORT(&user_option), SerialBaud19200);
+    serial = serial_open(
+            USER_OPTION_SERIAL_PORT(&user_option),
+            baudrate_to_enum(USER_OPTION_BAUDRATE(&user_option)));
     if (serial == NULL) {
-        fprintf(stderr, "com port open error\n");
+        fprintf(stderr, "Serial port open error: %s\n", USER_OPTION_SERIAL_PORT(&user_option));
         exit(1);
     }
 
@@ -800,7 +976,7 @@ int main(int argc, char **argv)
         }
     }
     if (ec != NoError) {
-        fprintf(stderr, "Bitrate sequence failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Bitrate sequence failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
     fprintf(stderr, "Bitrate sequence: Done.\n");
@@ -810,7 +986,7 @@ int main(int argc, char **argv)
      */
     ec = inquiry_device(serial, &devcode);
     if (ec != NoError) {
-        fprintf(stderr, "Inquiry device failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Inquiry device failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
     fprintf(stderr, "Inquiry device: Done.\n");
@@ -820,7 +996,7 @@ int main(int argc, char **argv)
      */
     ec = select_device(serial, devcode);
     if (ec != NoError) {
-        fprintf(stderr, "Select device failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Select device failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
     fprintf(stderr, "Select device: Done.\n");
@@ -830,7 +1006,7 @@ int main(int argc, char **argv)
      */
     ec = inquiry_clockmode(serial);
     if (ec != NoError) {
-        fprintf(stderr, "Inquiry clock mode failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Inquiry clock mode failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
     fprintf(stderr, "Inquiry clock mode: Done.\n");
@@ -840,7 +1016,7 @@ int main(int argc, char **argv)
      */
     ec = select_clockmode(serial);
     if (ec != NoError) {
-        fprintf(stderr, "Select clock mode failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Select clock mode failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
     fprintf(stderr, "Select clock mode: Done.\n");
@@ -848,12 +1024,12 @@ int main(int argc, char **argv)
     /*
      * 新ビットレート選択を実行する。
      */
-    ec = select_bitrate(serial, 19200, USER_OPTION_CPU_FREQ(&user_option));
+    ec = select_bitrate(serial, USER_OPTION_BAUDRATE(&user_option), USER_OPTION_CPU_FREQ(&user_option));
     if (ec != NoError) {
-        fprintf(stderr, "Select bitrate failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Select bitrate failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
-    fprintf(stderr, "Select bitrate: Done.\n");
+    fprintf(stderr, "Select bitrate: Done. (%d bps)\n", USER_OPTION_BAUDRATE(&user_option));
 
     /*
      * 書き込み消去ステータス遷移を実行する。
@@ -861,10 +1037,31 @@ int main(int argc, char **argv)
      */
     ec = program(serial);
     if (ec != NoError) {
-        fprintf(stderr, "Program failed. (code=0x%02x)\n", (int)ec);
+        fprintf(stderr, "Program failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
         PROGEXIT(1);
     }
     fprintf(stderr, "Program: Done.\n");
+
+    /*
+     * ベリファイを実行する（オプション指定時）。
+     */
+    if (USER_OPTION_VERIFY(&user_option)) {
+        ec = verify(serial);
+        if (ec != NoError) {
+            fprintf(stderr, "Verify failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
+            PROGEXIT(1);
+        }
+        fprintf(stderr, "Verify: Done.\n");
+    }
+
+    /*
+     * 書き込み終了コマンドを送信する。
+     */
+    ec = program_end(serial);
+    if (ec != NoError) {
+        fprintf(stderr, "Program end failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
+        PROGEXIT(1);
+    }
 
     /*
      * 上記のステップ全てに成功した時にのみCompleteが表示される。
@@ -872,4 +1069,3 @@ int main(int argc, char **argv)
     fprintf(stderr, "Complete.\n");
     PROGEXIT(0);
 }
-

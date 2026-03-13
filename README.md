@@ -1,9 +1,12 @@
 # KOZOS H8/3069F Flash Writer
 
-Copyright(C) 2011-2012 Shinichiro Nakamura
+Copyright(C) 2011-2012 Shinichiro Nakamura  
+
+このプロジェクトは、[KOZOS H8/3069F Flash Writer](https://cubeatsystems.com/kz_h8write/)を修正および拡張したものです。  
+kz_h8writeにも不具合があるため、それらを修正・拡張しています。  
 
 KOZOS H8/3069F Flash WriterはKOZOS本を楽しむためにH8/3069Fを手にしたけど、  
-有名なh8writeでは書き込みに失敗するという方のために作られたフラッシュライタです。
+有名なh8writeでは書き込みに失敗するという方のために作られたフラッシュライタです。  
 
 ## ファイル構成
 
@@ -22,14 +25,14 @@ KOZOS H8/3069F Flash WriterはKOZOS本を楽しむためにH8/3069Fを手にし�
 
 ## 使い方
 
-motファイル名、ボードクロック[MHz]、シリアルポート名を与えて実行します。
+motファイル名、ボードクロック[MHz]、シリアルポート名を与えて実行します。  
 
 ```
 例) kz_h8write -3069 -f20 kzload.mot /dev/ttyUSB0  (Linux)
 例) kz_h8write -3069 -f20 kzload.mot COM5          (Windows)
 ```
 
-書き込みに成功した場合、実行表示の最後に`Complete.`と表示されます。
+書き込みに成功した場合、実行表示の最後に`Complete.`と表示されます。  
 
 ## バージョン
 
@@ -70,6 +73,27 @@ motファイル名、ボードクロック[MHz]、シリアルポート名を与
   - kz_h8write.c: `strcpy`/`strcat`によるバッファオーバーフローの潜在的リスクを
     `snprintf`に置き換えて安全性を向上 (optparse_callback, main関数)
   - serial_linux.c: devfileのNULLチェックを追加し、`strcpy`を`snprintf`に置き換え
+
+### 2026/03/14 Version 0.3.0
+- 複数の不具合修正およびセキュリティ強化を実施。
+  - mot.c: `get_hex_num()`の戻り値を`unsigned int`から`int`に変更し、呼び出し側でエラーチェックを追加。不正な16進文字を含むMOTファイルを検出可能に
+  - mot.c: `parse_record()`内で`datlen`の上限チェックを追加し、`buf[]`のバッファオーバーフローを防止
+  - kz_h8write.c: `mot_callback()`にアドレス境界チェックを追加。不正なMOTファイルによる`memory_image[]`のバッファオーバーフローを防止
+  - motdump.c: `cb_data()`に同様のアドレス境界チェックを追加
+  - kz_h8write.c: `select_device()`内で`write_request()`の戻り値チェックを追加
+  - serial_linux.c: `serial_close()`にNULLチェックを追加
+  - serial_linux.c: `serial_open()`内で`tcgetattr()`失敗時にfdをクローズするよう修正（リソースリーク対策）
+  - serial_linux.c: `serial_read_with_timeout()`で`poll()`/`read()`のEINTRリトライ処理を追加
+  - serial_windows.c: `serial_close()`にNULLチェックを追加
+  - serial_windows.c: `strcpy`/`strcat`を`snprintf`に置き換えてバッファオーバーフローを防止
+  - serial_windows.c: `GetCommState`/`SetCommState`失敗時に`CloseHandle`を追加（リソースリーク対策）
+  - optparse.c: `"-"`のみの引数に対する文字列長チェックを追加
+- 機能拡張を実施。
+  - 書き込みベリファイ機能を追加（`-y`オプション）。書き込み後にデバイス側でフラッシュ内容との比較を行い、データ整合性を検証
+  - ボーレート指定オプションを追加（`-b`オプション、9600/19200/38400対応、デフォルト19200）。高速書き込みが可能に
+  - プログレス表示を改善。パーセンテージおよびブロック数（例: `Programming: 75% (6/8 blocks)`）をリアルタイム表示
+  - エラーメッセージを詳細化。全エラー出力に原因説明を付加（例: `Select device failed: Device code mismatch (code=0x08)`）
+  - MOTファイル読み込み時のバイト数表示、シリアルポートオープン時のポート名表示を追加
 
 ## 謝辞
 

@@ -37,8 +37,8 @@
 #define KZ_H8WRITE_H
 
 #define VERSION_MAJOR 0
-#define VERSION_MINOR 2
-#define VERSION_RELEASE 1
+#define VERSION_MINOR 3
+#define VERSION_RELEASE 0
 
 /**
  * @brief エラーコード。
@@ -57,6 +57,7 @@ enum ErrorCode {
     UnmatchedClockMode,
     InvalidBitrate,
     WriteEraseFail,
+    VerifyFail,
 };
 
 #endif

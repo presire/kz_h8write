@@ -35,6 +35,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <ctype.h>
 #include "mot.h"
 
@@ -46,6 +47,10 @@ void cb_data(
         const unsigned char *buf,
         const int siz)
 {
+    if (siz < 0 || (addr + siz) > sizeof(memory_image)) {
+        fprintf(stderr, "MOT file error: address 0x%08X + size %d exceeds memory image boundary\n", addr, siz);
+        exit(EXIT_FAILURE);
+    }
     unsigned int lastaddr = addr + siz;
     for (int i = 0; i < siz; i++) {
         memory_image[addr + i] = buf[i];

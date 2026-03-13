@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -103,7 +104,11 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
     /*
      * ポート設定を退避する.
      */
-    tcgetattr(s->fd, &(s->termios_old));
+    if (tcgetattr(s->fd, &(s->termios_old)) != 0) {
+        close(s->fd);
+        free(s);
+        return NULL;
+    }
 
     /*
      * ポート設定を初期化する.
@@ -180,6 +185,10 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
  */
 int serial_close(SERIAL * s)
 {
+    if (s == NULL) {
+        return 0;
+    }
+
     /*
      * ポート設定を元に戻す.
      */
@@ -254,14 +263,20 @@ int serial_read_with_timeout(SERIAL * s,
      */
     for (i = 0; i < (int) size; i++) {
         struct pollfd fds;
+        int ret;
         fds.fd = s->fd;
         fds.events = POLLIN;
-        poll(&fds, 1, ms);
+        do {
+            ret = poll(&fds, 1, ms);
+        } while (ret < 0 && errno == EINTR);
         if (fds.revents & POLLIN) {
             /*
              * 1バイトの読み込みを実行.
              */
-            int r = read(s->fd, buf + i, 1);
+            int r;
+            do {
+                r = read(s->fd, buf + i, 1);
+            } while (r < 0 && errno == EINTR);
             if (r < 0) {
                 e = 1;
                 break;

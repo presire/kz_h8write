@@ -63,7 +63,7 @@ static void text_trim(char *txt) {
  * @retval 0以上 値。
  * @retval 負値 エラー。
  */
-static unsigned int get_hex_num(const char c) {
+static int get_hex_num(const char c) {
     static const char *hextxt = "0123456789ABCDEF";
     for (int i = 0; i < 16; i++) {
         if (c == hextxt[i]) {
@@ -110,8 +110,16 @@ static int parse_record(mot_t *p, const char *txt)
      * その次の２バイトはレコードに含まれるアドレスからチェックサムまでのデータバイト数である。
      * ここでバイト数とテキスト長を比較して正当なレコードであることを検証する。
      */
-    const int datlen = (get_hex_num(txt[2]) * 0x10) + (get_hex_num(txt[3]) * 0x01);
+    const int hi = get_hex_num(txt[2]);
+    const int lo = get_hex_num(txt[3]);
+    if (hi < 0 || lo < 0) {
+        return -4;
+    }
+    const int datlen = (hi * 0x10) + (lo * 0x01);
     if ((datlen * 2) != txtlen - 4) {
+        return -4;
+    }
+    if (datlen > (int)(sizeof(buf))) {
         return -4;
     }
 
@@ -127,7 +135,12 @@ static int parse_record(mot_t *p, const char *txt)
      */
     unsigned char chksum = datlen;
     for (int i = 0; i < datlen; i++) {
-        buf[i] = (get_hex_num(txt[4 + (i * 2)]) * 0x10) + (get_hex_num(txt[5 + (i * 2)]) * 0x01);
+        const int h = get_hex_num(txt[4 + (i * 2)]);
+        const int l = get_hex_num(txt[5 + (i * 2)]);
+        if (h < 0 || l < 0) {
+            return -6;
+        }
+        buf[i] = (h * 0x10) + (l * 0x01);
         if (i < datlen - 1) {
             chksum += buf[i];
         }

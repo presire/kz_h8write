@@ -35,6 +35,8 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <Windows.h>
 #include <WinBase.h>
 #include "serial.h"
@@ -70,11 +72,10 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
      * ポート名を決定する.
      */
     if (strstr(devfile, "\\\\.\\") == NULL) {
-        strcpy(s->devfile, "\\\\.\\");
+        snprintf(s->devfile, sizeof(s->devfile), "\\\\.\\%s", devfile);
     } else {
-        strcpy(s->devfile, "");
+        snprintf(s->devfile, sizeof(s->devfile), "%s", devfile);
     }
-    strcat(s->devfile, devfile);
 
     /*
      * ポートを開く.
@@ -96,6 +97,7 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
      * ポートの設定を行う。
      */
     if (!GetCommState(s->handle, &param)) {
+        CloseHandle(s->handle);
         free(s);
         return NULL;
     }
@@ -123,6 +125,7 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
     param.StopBits = ONESTOPBIT;
     param.Parity = NOPARITY;
     if(!SetCommState(s->handle, &param)){
+        CloseHandle(s->handle);
         free(s);
         return NULL;
     }
@@ -147,6 +150,9 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
  */
 int serial_close(SERIAL * s)
 {
+    if (s == NULL) {
+        return 0;
+    }
 
     /*
      * バッファの内容を捨てる.

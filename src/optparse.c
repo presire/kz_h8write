@@ -50,8 +50,12 @@ int optparse_char(
         if (argv[i][0] == '-') {
             /*
              * 与えられた文字列は引数である。
+             * "-" のみの場合はオプションとして扱わない。
              */
-            if (strlen(argv[i]) > 2) {
+            if (strlen(argv[i]) < 2) {
+                r = callback('\x00', &argv[i][0], extobj);
+                c = 1;
+            } else if (strlen(argv[i]) > 2) {
                 /*
                  * 同じ箇所にアーギュメントが指定されている。
                  */
@@ -114,8 +118,12 @@ int optparse_text(
         if (argv[i][0] == '-') {
             /*
              * 与えられた文字列は引数である。
+             * "-" のみの場合はオプションとして扱わない。
              */
-            if ((i + 1) < argc) {
+            if (strlen(argv[i]) < 2) {
+                r = callback("", &argv[i][0], extobj);
+                c = 1;
+            } else if ((i + 1) < argc) {
                 /*
                  * まだ続きがありそうだ。
                  * 先を見ておこう。
