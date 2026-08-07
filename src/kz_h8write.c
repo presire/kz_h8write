@@ -182,11 +182,11 @@ void mot_callback(
         const unsigned char *buf,
         const int siz)
 {
-    if (siz < 0 || (addr + siz) > sizeof(memory_image)) {
+    if (siz < 0 || (uint64_t)addr + (uint64_t)siz > (uint64_t)sizeof(memory_image)) {
         fprintf(stderr, "MOT file error: address 0x%08X + size %d exceeds memory image boundary\n", addr, siz);
         exit(EXIT_FAILURE);
     }
-    unsigned int lastaddr = addr + siz;
+    unsigned int lastaddr = addr + (unsigned int)siz;
     for (int i = 0; i < siz; i++) {
         memory_image[addr + i] = buf[i];
     }
@@ -289,8 +289,8 @@ int write_request(
  * @param buf バッファ。
  * @param siz バッファサイズ。
  *
- * @retval 1以上 読み込んだ文字数。
- * @retval 0以下 エラー。
+ * @retval 0 成功。
+ * @retval 負値 エラー。
  */
 int read_response(SERIAL *serial, unsigned char *buf, size_t siz)
 {
@@ -308,6 +308,15 @@ int read_response(SERIAL *serial, unsigned char *buf, size_t siz)
         return -2;
     }
     const int datcnt = buf[1];
+
+    /*
+     * バッファサイズの上限チェック。
+     * buf[0]=cmd, buf[1]=size, buf[2..2+datcnt-1]=data, buf[2+datcnt]=checksum
+     * 必要なサイズは datcnt + 3。
+     */
+    if (datcnt + 3 > (int)siz) {
+        return -6;
+    }
 
     /*
      * データ。
@@ -438,7 +447,7 @@ enum ErrorCode inquiry_device(SERIAL *serial, uint32_t *devcode)
  */
 enum ErrorCode select_device(SERIAL *serial, const uint32_t devcode)
 {
-    unsigned char c;
+    int c;
     unsigned char buf[4];
     buf[0] = devcode >> (8 * 3);
     buf[1] = devcode >> (8 * 2);
@@ -453,7 +462,9 @@ enum ErrorCode select_device(SERIAL *serial, const uint32_t devcode)
          * ACKでない場合、続けてエラーコードが返る。
          * この時、上位にはデバイスコードの不一致として返す。
          */
-        c = com_getc(serial);
+        int errcode = com_getc(serial);
+        fprintf(stderr, "Device returned error: response=0x%02X code=0x%02X\n",
+                c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
         return UnmatchedDeviceCode;
     }
     return NoError;
@@ -480,17 +491,21 @@ enum ErrorCode inquiry_clockmode(SERIAL *serial) {
  * @return エラーコード。
  */
 enum ErrorCode select_clockmode(SERIAL *serial) {
-    unsigned char c;
+    int c;
     unsigned char buf[1];
     buf[0] = 0;
-    write_request(serial, 0x11, buf, 1);
+    if (write_request(serial, 0x11, buf, 1) != 0) {
+        return SerialWriteError;
+    }
     c = com_getc(serial);
     if (c != 0x06) {
         /*
          * ACKでない場合、続けてエラーコードが返る。
          * この時、上位にはクロックモードの不一致として返す。
          */
-        c = com_getc(serial);
+        int errcode = com_getc(serial);
+        fprintf(stderr, "Device returned error: response=0x%02X code=0x%02X\n",
+                c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
         return UnmatchedClockMode;
     }
     return NoError;
@@ -511,7 +526,7 @@ enum ErrorCode select_bitrate(
     const int baudval = baudrate / 100;
     const int clkval = clock_mhz * 100;
     unsigned char buf[7];
-    unsigned char c;
+    int c;
     buf[0] = baudval / 0x100;
     buf[1] = baudval % 0x100;
     buf[2] = clkval / 0x100;
@@ -519,14 +534,18 @@ enum ErrorCode select_bitrate(
     buf[4] = 1;
     buf[5] = 1;
     buf[6] = 1;
-    write_request(serial, 0x3f, buf, sizeof(buf));
+    if (write_request(serial, 0x3f, buf, sizeof(buf)) != 0) {
+        return SerialWriteError;
+    }
     c = com_getc(serial);
     if (c != 0x06) {
         /*
          * ACKでない場合、続けてエラーコードが返る。
          * この時、上位には不正なビットレートとして返す。
          */
-        c = com_getc(serial);
+        int errcode = com_getc(serial);
+        fprintf(stderr, "Device returned error: response=0x%02X code=0x%02X\n",
+                c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
         return InvalidBitrate;
     }
     /*
@@ -550,7 +569,7 @@ enum ErrorCode select_bitrate(
  */
 enum ErrorCode program(SERIAL *serial)
 {
-    unsigned char c;
+    int c;
 
     /*
      * 書き込み消去ステータス遷移を実行。
@@ -586,7 +605,9 @@ enum ErrorCode program(SERIAL *serial)
          * ACKでない場合、続けてエラーコードが返る。
          * この時、上位には書き込み消去失敗として返す。
          */
-        c = com_getc(serial);
+        int errcode = com_getc(serial);
+        fprintf(stderr, "Erase failed: response=0x%02X code=0x%02X\n",
+                c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
         return WriteEraseFail;
     }
 
@@ -599,7 +620,9 @@ enum ErrorCode program(SERIAL *serial)
         /*
          * ACKでない場合、続けてエラーコードが返る。
          */
-        c = com_getc(serial);
+        int errcode = com_getc(serial);
+        fprintf(stderr, "User MAT write select failed: response=0x%02X code=0x%02X\n",
+                c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
         return WriteEraseFail;
     }
 
@@ -608,6 +631,10 @@ enum ErrorCode program(SERIAL *serial)
      */
     const int total_bytes = (int)ROUND_OUT(memory_lastaddr, 128);
     const int total_blocks = total_bytes / 128;
+    if (total_blocks == 0) {
+        fprintf(stderr, "No data to program.\n");
+        return WriteEraseFail;
+    }
     int block_num = 0;
     fprintf(stderr, "Programming: 0%%");
     for (int i = 0; i < total_bytes; i += 128) {
@@ -654,8 +681,9 @@ enum ErrorCode program(SERIAL *serial)
             /*
              * ACKでない場合、続けてエラーコードが返る。
              */
-            c = com_getc(serial);
-            fprintf(stderr, "\nWrite failed at address 0x%08X\n", i);
+            int errcode = com_getc(serial);
+            fprintf(stderr, "\nWrite failed at address 0x%08X: response=0x%02X code=0x%02X\n",
+                    i, c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
             return WriteEraseFail;
         }
         block_num++;
@@ -678,7 +706,7 @@ enum ErrorCode program_end(SERIAL *serial)
 {
     unsigned char buf[32];
     unsigned char chksum = 0;
-    unsigned char c;
+    int c;
     buf[0] = 0x50;
     buf[1] = 0xff;
     buf[2] = 0xff;
@@ -696,7 +724,9 @@ enum ErrorCode program_end(SERIAL *serial)
         /*
          * ACKでない場合、続けてエラーコードが返る。
          */
-        c = com_getc(serial);
+        int errcode = com_getc(serial);
+        fprintf(stderr, "Program end failed: response=0x%02X code=0x%02X\n",
+                c & 0xFF, (errcode == EOF) ? 0xFF : (errcode & 0xFF));
         return WriteEraseFail;
     }
     return NoError;
@@ -704,9 +734,9 @@ enum ErrorCode program_end(SERIAL *serial)
 
 /**
  * @brief 書き込みベリファイを実行する。
- * @details 書き込んだデータと同じデータをベリファイコマンド(0x51)で送信し、
- * デバイス側でフラッシュメモリの内容と比較する。
- * ベリファイはprogram()の後、program_end()の前に呼び出す。
+ * @details 書き込んだデータをメモリリードコマンド(0x52)でデバイスから読み出し、
+ * ローカルのメモリイメージと比較することでデータ整合性を検証する。
+ * ベリファイはprogram_end()の後（書き込み終了コマンド送信後）に呼び出す。
  *
  * @param serial シリアルハンドラ。
  *
@@ -714,44 +744,99 @@ enum ErrorCode program_end(SERIAL *serial)
  */
 enum ErrorCode verify(SERIAL *serial)
 {
-    unsigned char c;
-
     const int total_bytes = (int)ROUND_OUT(memory_lastaddr, 128);
     const int total_blocks = total_bytes / 128;
     int block_num = 0;
 
+    if (total_blocks == 0) {
+        fprintf(stderr, "Verify: No data to verify.\n");
+        return VerifyFail;
+    }
+
     fprintf(stderr, "Verifying: 0%%");
     for (int i = 0; i < total_bytes; i += 128) {
-        unsigned char buf[256];
-        unsigned char chksum = 0;
-        buf[0] = 0x51;
-        buf[1] = i >> 24;
-        buf[2] = i >> 16;
-        buf[3] = i >>  8;
-        buf[4] = i >>  0;
-        for (int j = 0; j < 128; j++) {
-            buf[5 + j] = memory_image[i + j];
-        }
-        for (int j = 0; j < 128 + 5; j++) {
-            chksum += buf[j];
-        }
-        buf[128 + 5] = -chksum;
-        if (serial_write(serial, buf, 128 + 6) != 0) {
-            fprintf(stderr, "\n");
+        /*
+         * メモリリードコマンド(0x52)を送信。
+         * フォーマット: cmd(1) + size(1) + area(1) + addr(4) + readsize(4) + sum(1)
+         */
+        unsigned char cmd_buf[9];
+        cmd_buf[0] = 0x01;                 /* ユーザマット */
+        cmd_buf[1] = (unsigned char)(i >> 24);
+        cmd_buf[2] = (unsigned char)(i >> 16);
+        cmd_buf[3] = (unsigned char)(i >>  8);
+        cmd_buf[4] = (unsigned char)(i >>  0);
+        cmd_buf[5] = 0;                   /* 読み出しサイズ 128 (big-endian) */
+        cmd_buf[6] = 0;
+        cmd_buf[7] = 0;
+        cmd_buf[8] = 128;
+        if (write_request(serial, 0x52, cmd_buf, sizeof(cmd_buf)) != 0) {
+            fprintf(stderr, "\nVerify write failed at address 0x%08X\n", i);
             return VerifyFail;
         }
 
-        const int POLL_N_VERIFY = (3000 / SERIAL_TIMEOUT_MS);
-        for (int k = 0; k < POLL_N_VERIFY; k++) {
-            c = com_getc(serial);
-            if (c == 0x06) {
-                break;
-            }
-        }
-        if (c != 0x06) {
-            c = com_getc(serial);
-            fprintf(stderr, "\nVerify failed at address 0x%08X\n", i);
+        /*
+         * レスポンスを受信。
+         * メモリリードのレスポンスは特殊形式:
+         *   H'52(1) + 読み出しサイズ(4) + データ(n) + SUM(1)
+         * 通常の1バイトサイズではなく4バイトのサイズフィールドを持つ。
+         */
+        int rc = com_getc(serial);
+        if (rc != 0x52) {
+            /*
+             * 0x52以外はエラーレスポンス(0xD2) + エラーコード。
+             */
+            int errcode = com_getc(serial);
+            fprintf(stderr, "\nVerify read failed at address 0x%08X: error response 0x%02X (code=0x%02X)\n",
+                    i, rc & 0xFF, errcode & 0xFF);
             return VerifyFail;
+        }
+
+        /*
+         * 4バイトの読み出しサイズを読み込む。
+         */
+        unsigned char size_buf[4];
+        for (int j = 0; j < 4; j++) {
+            int b = com_getc(serial);
+            if (b == EOF) {
+                fprintf(stderr, "\nVerify timeout reading size at address 0x%08X\n", i);
+                return VerifyFail;
+            }
+            size_buf[j] = (unsigned char)b;
+        }
+        int read_size = (size_buf[0] << 24) | (size_buf[1] << 16) |
+                        (size_buf[2] << 8) | size_buf[3];
+        if (read_size != 128) {
+            fprintf(stderr, "\nVerify unexpected read size %d at address 0x%08X\n", read_size, i);
+            return VerifyFail;
+        }
+
+        /*
+         * データを読み込む。
+         */
+        unsigned char read_data[128];
+        for (int j = 0; j < read_size; j++) {
+            int b = com_getc(serial);
+            if (b == EOF) {
+                fprintf(stderr, "\nVerify timeout reading data at address 0x%08X\n", i);
+                return VerifyFail;
+            }
+            read_data[j] = (unsigned char)b;
+        }
+
+        /*
+         * チェックサムを読み捨てる。
+         */
+        com_getc(serial);
+
+        /*
+         * ローカルメモリイメージと比較。
+         */
+        for (int j = 0; j < 128; j++) {
+            if (memory_image[i + j] != read_data[j]) {
+                fprintf(stderr, "\nVerify mismatch at address 0x%08X: expected 0x%02X, got 0x%02X\n",
+                        i + j, memory_image[i + j], read_data[j]);
+                return VerifyFail;
+            }
         }
 
         block_num++;
@@ -936,11 +1021,26 @@ int main(int argc, char **argv)
     fprintf(stderr, "MOT file read: %d bytes loaded.\n", memory_lastaddr);
 
     /*
-     * シリアルポートをオープンする。
+     * MOTファイルにデータが含まれていない場合はエラーとする。
      */
+    if (memory_lastaddr == 0) {
+        fprintf(stderr, "MOT file contains no data: %s\n", USER_OPTION_MOT_FILE(&user_option));
+        exit(1);
+    }
+
+    /*
+     * シリアルポートをオープンする。
+     *
+     * H8/3069Fのブートモード仕様（表18.8）により、オートボーレート
+     * 検出は9600bpsまたは19200bpsでのみ保証されている。
+     * そのため、初期接続は常に9600bpsで行い、select_bitrate(0x3F)
+     * コマンドでデバイス側をターゲットボーレートに切り替えた後、
+     * ホスト側のシリアルポートも再設定する。
+     */
+    fprintf(stderr, "Opening serial port: %s (autobaud at 9600 bps)\n", USER_OPTION_SERIAL_PORT(&user_option));
     serial = serial_open(
             USER_OPTION_SERIAL_PORT(&user_option),
-            baudrate_to_enum(USER_OPTION_BAUDRATE(&user_option)));
+            SerialBaud9600);
     if (serial == NULL) {
         fprintf(stderr, "Serial port open error: %s\n", USER_OPTION_SERIAL_PORT(&user_option));
         exit(1);
@@ -1032,6 +1132,20 @@ int main(int argc, char **argv)
     fprintf(stderr, "Select bitrate: Done. (%d bps)\n", USER_OPTION_BAUDRATE(&user_option));
 
     /*
+     * ホスト側のシリアルポートをターゲットボーレートに再設定する。
+     * デバイス側は0x3Fコマンドで切り替わっているため、
+     * ホスト側もこれに追随する必要がある。
+     * 9600bpsの場合は再設定不要だが、統一性のため常に呼び出す。
+     */
+    if (serial_set_baud(serial, baudrate_to_enum(USER_OPTION_BAUDRATE(&user_option))) != 0) {
+        fprintf(stderr, "Serial baudrate change failed: %d bps\n", USER_OPTION_BAUDRATE(&user_option));
+        PROGEXIT(1);
+    }
+    if (USER_OPTION_BAUDRATE(&user_option) != 9600) {
+        fprintf(stderr, "Serial port switched to %d bps.\n", USER_OPTION_BAUDRATE(&user_option));
+    }
+
+    /*
      * 書き込み消去ステータス遷移を実行する。
      * 同時に128バイト書き込みを実行する。
      */
@@ -1043,7 +1157,21 @@ int main(int argc, char **argv)
     fprintf(stderr, "Program: Done.\n");
 
     /*
+     * 書き込み終了コマンドを送信する。
+     * メモリリード(0x52)によるベリファイは、書き込みセッションを
+     * 終了（H'50+H'FFFFFFFF送信）してデバイスが選択待ち状態に
+     * 戻った後でなければ実行できないため、program_endを先に行う。
+     */
+    ec = program_end(serial);
+    if (ec != NoError) {
+        fprintf(stderr, "Program end failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
+        PROGEXIT(1);
+    }
+
+    /*
      * ベリファイを実行する（オプション指定時）。
+     * メモリリードコマンド(0x52)でデバイスからデータを読み出し、
+     * ローカルのメモリイメージと比較する。
      */
     if (USER_OPTION_VERIFY(&user_option)) {
         ec = verify(serial);
@@ -1052,15 +1180,6 @@ int main(int argc, char **argv)
             PROGEXIT(1);
         }
         fprintf(stderr, "Verify: Done.\n");
-    }
-
-    /*
-     * 書き込み終了コマンドを送信する。
-     */
-    ec = program_end(serial);
-    if (ec != NoError) {
-        fprintf(stderr, "Program end failed: %s (code=0x%02x)\n", error_to_string(ec), (int)ec);
-        PROGEXIT(1);
     }
 
     /*

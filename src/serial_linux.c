@@ -62,6 +62,54 @@ struct serial {
 };
 
 /**
+ * ボーレートに対応するBxxxxx定数を返す内部ヘルパー.
+ */
+static speed_t baud_to_speed(const enum SerialBaud baud)
+{
+    switch (baud) {
+    case SerialBaud2400:  return B2400;
+    case SerialBaud4800:  return B4800;
+    case SerialBaud9600:  return B9600;
+    case SerialBaud19200: return B19200;
+    case SerialBaud38400: return B38400;
+    default:              return B9600;
+    }
+}
+
+/**
+ * termios構造体にボーレートと基本設定を適用する内部ヘルパー.
+ */
+static void apply_termios_settings(struct termios *t, const enum SerialBaud baud)
+{
+    speed_t speed = baud_to_speed(baud);
+
+    /*
+     * Bxxxxx : ボーレートの設定
+     * CS8    : 8n1 (8 ビット，ノンパリティ，ストップビット 1)
+     * CLOCAL : ローカル接続，モデム制御なし
+     * CREAD  : 受信文字(receiving characters)を有効にする
+     */
+    t->c_cflag = CS8 | CLOCAL | CREAD | speed;
+    cfsetispeed(t, speed);
+    cfsetospeed(t, speed);
+
+    /*
+     * IGNPAR : パリティエラーのデータは無視する
+     */
+    t->c_iflag = IGNPAR;
+
+    /*
+     * Raw モードでの出力
+     */
+    t->c_oflag = 0;
+
+    /*
+     * 入力モードをノンカノニカル、ノンエコーに設定する
+     */
+    t->c_lflag = 0;
+}
+
+/**
  * シリアルポートをオープンする.
  *
  * @param devfile シリアルポートのデバイスファイル名.
@@ -72,8 +120,6 @@ struct serial {
  */
 SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
 {
-    int baudrate = 0;
-
     /*
      * シリアルデスクリプタの管理領域を確保する.
      */
@@ -102,6 +148,14 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
     }
 
     /*
+     * O_NDELAYでオープンしたためブロッキングモードに戻す.
+     */
+    int flags = fcntl(s->fd, F_GETFL, 0);
+    if (flags >= 0) {
+        fcntl(s->fd, F_SETFL, flags & ~O_NDELAY);
+    }
+
+    /*
      * ポート設定を退避する.
      */
     if (tcgetattr(s->fd, &(s->termios_old)) != 0) {
@@ -111,69 +165,43 @@ SERIAL *serial_open(const char *devfile, const enum SerialBaud baud)
     }
 
     /*
-     * ポート設定を初期化する.
+     * ポート設定を初期化し、ボーレートと通信パラメータを適用する.
      */
     memset(&(s->termios_new), 0x00, sizeof(s->termios_new));
-
-    /*
-     * Bxxxxx : ボーレートの設定．cfsetispeed と cfsetospeed も使用できる
-     * CS8    : 8n1 (8 ビット，ノンパリティ，ストップビット 1)
-     * CLOCAL : ローカル接続，モデム制御なし
-     * CREAD  : 受信文字(receiving characters)を有効にする
-     */
-    s->termios_new.c_cflag = CS8 | CLOCAL | CREAD;
-    switch (baud) {
-    case SerialBaud2400:
-        s->termios_new.c_cflag |= B2400;
-        baudrate = 2400;
-        break;
-    case SerialBaud4800:
-        s->termios_new.c_cflag |= B4800;
-        baudrate = 4800;
-        break;
-    case SerialBaud9600:
-        s->termios_new.c_cflag |= B9600;
-        baudrate = 9600;
-        break;
-    case SerialBaud19200:
-        s->termios_new.c_cflag |= B19200;
-        baudrate = 19200;
-        break;
-    case SerialBaud38400:
-        s->termios_new.c_cflag |= B38400;
-        baudrate = 38400;
-        break;
-    default:
-        s->termios_new.c_cflag |= B9600;
-        baudrate = 9600;
-        break;
-    }
-    cfsetispeed(&(s->termios_new), baudrate);
-    cfsetospeed(&(s->termios_new), baudrate);
-
-    /*
-     * IGNPAR : パリティエラーのデータは無視する
-     */
-    s->termios_new.c_iflag = IGNPAR;
-
-    /*
-     * Raw モードでの出力
-     */
-    s->termios_new.c_oflag = 0;
-
-    /*
-     * 入力モードをノンカノニカル、ノンエコーに設定する
-     */
-    s->termios_new.c_lflag = 0;
+    apply_termios_settings(&(s->termios_new), baud);
 
     /*
      * モデムラインをクリアし，ポートの設定を有効にする
      */
     tcflush(s->fd, TCIFLUSH);
-    tcsetpgrp(s->fd, getpgrp());
     tcsetattr(s->fd, TCSANOW, &(s->termios_new));
 
     return s;
+}
+
+/**
+ * オープン済みシリアルポートのボーレートを変更する.
+ *
+ * @param s シリアルデスクリプタへのポインタ.
+ * @param baud ボーレート.
+ *
+ * @return 成功したら0を返す.
+ */
+int serial_set_baud(SERIAL * s, const enum SerialBaud baud)
+{
+    if (s == NULL) {
+        return -1;
+    }
+
+    MUTEX_LOCK();
+
+    apply_termios_settings(&(s->termios_new), baud);
+    tcflush(s->fd, TCIFLUSH);
+    int ret = tcsetattr(s->fd, TCSANOW, &(s->termios_new));
+
+    MUTEX_UNLOCK();
+
+    return ret;
 }
 
 /**
@@ -228,7 +256,11 @@ int serial_read(SERIAL * s, unsigned char *buf, const size_t size)
      */
     while (rcvcnt < size) {
         int r = read(s->fd, buf + rcvcnt, size - rcvcnt);
-        if (r < 0) {
+        if (r <= 0) {
+            /*
+             * r < 0 : 読み込みエラー
+             * r == 0: デバイス切断（EOF）
+             */
             e = 1;
             break;
         }
@@ -277,7 +309,11 @@ int serial_read_with_timeout(SERIAL * s,
             do {
                 r = read(s->fd, buf + i, 1);
             } while (r < 0 && errno == EINTR);
-            if (r < 0) {
+            if (r <= 0) {
+                /*
+                 * r < 0 : 読み込みエラー
+                 * r == 0: デバイス切断（EOF）
+                 */
                 e = 1;
                 break;
             }

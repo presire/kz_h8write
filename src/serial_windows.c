@@ -270,3 +270,60 @@ int serial_write(SERIAL * s,
     return e;
 }
 
+/**
+ * オープン済みシリアルポートのボーレートを変更する.
+ *
+ * @param s シリアルデスクリプタへのポインタ.
+ * @param baud ボーレート.
+ *
+ * @return 成功したら0を返す.
+ */
+int serial_set_baud(SERIAL * s, const enum SerialBaud baud)
+{
+    DCB param;
+
+    if (s == NULL) {
+        return -1;
+    }
+
+    if (!GetCommState(s->handle, &param)) {
+        return -1;
+    }
+    switch (baud) {
+    case SerialBaud2400:
+        param.BaudRate = CBR_2400;
+        break;
+    case SerialBaud4800:
+        param.BaudRate = CBR_4800;
+        break;
+    case SerialBaud9600:
+        param.BaudRate = CBR_9600;
+        break;
+    case SerialBaud19200:
+        param.BaudRate = CBR_19200;
+        break;
+    case SerialBaud38400:
+        param.BaudRate = CBR_38400;
+        break;
+    default:
+        param.BaudRate = CBR_9600;
+        break;
+    }
+    param.ByteSize = 8;
+    param.StopBits = ONESTOPBIT;
+    param.Parity = NOPARITY;
+    if (!SetCommState(s->handle, &param)) {
+        return -1;
+    }
+
+    /*
+     * バッファの内容を捨てる.
+     */
+    PurgeComm(s->handle, PURGE_RXCLEAR);
+    PurgeComm(s->handle, PURGE_TXCLEAR);
+    PurgeComm(s->handle, PURGE_RXABORT);
+    PurgeComm(s->handle, PURGE_TXABORT);
+
+    return 0;
+}
+

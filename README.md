@@ -109,6 +109,24 @@ kz_h8write -3069 -f25 -y -d kzload.mot /dev/ttyUSB0
     `snprintf`に置き換えて安全性を向上 (optparse_callback, main関数)
   - serial_linux.c: devfileのNULLチェックを追加し、`strcpy`を`snprintf`に置き換え
 
+### 2026/08/07 Version 0.3.1
+- H8/3069Fハードウェアマニュアル（Rev.2.0）に準拠した仕様違反の修正を実施。
+  - kz_h8write.c: ベリファイ機能を0x51（存在しないコマンド）から0x52（メモリリード）方式に再実装。デバイスから読み出したデータとローカルイメージを比較する正しいベリファイに変更
+  - kz_h8write.c: オートボーレート検出を常に9600bpsで実行するよう変更（表18.8準拠）。`-b38400`指定時も9600で接続後に0x3Fコマンドで切替
+  - kz_h8write.c: `select_bitrate()`成功後にホスト側シリアルポートをターゲットボーレートに再設定する処理を追加（`serial_set_baud()`）
+  - kz_h8write.c: `read_response()`にバッファサイズ上限チェックを追加
+  - kz_h8write.c: `mot_callback()`の境界チェックを64ビット演算に変更し、整数オーバーフローによる境界チェックバイパスを防止
+  - kz_h8write.c: `select_clockmode()`/`select_bitrate()`の`write_request()`戻り値チェックを追加
+  - kz_h8write.c: 各エラー発生時にデバイス側エラーコードをログ出力するよう改善
+  - kz_h8write.c: `com_getc()`の戻り値を`int`型で受けるよう修正し、タイムアウト(EOF)と0xFF応答の区別を可能に
+  - kz_h8write.c: 空のMOTファイル（データなし）を入力チェックでエラーにするよう修正
+  - serial.h: `serial_set_baud()`プロトタイプ宣言を追加
+  - serial_linux.c: `serial_set_baud()`を実装。ボーレート設定をヘルパー関数に集約し、`cfsetispeed`/`cfsetospeed`に正しいB定数を渡すよう修正
+  - serial_linux.c: `O_NDELAY`でオープン後、ブロッキングモードに復帰する処理を追加
+  - serial_linux.c: `serial_read()`/`serial_read_with_timeout()`で`read()==0`（デバイス切断）をエラーとして検出するよう修正
+  - serial_windows.c: `serial_set_baud()`を実装
+  - motdump.c: `cb_data()`の境界チェックを同様に64ビット演算に変更
+
 ### 2026/03/14 Version 0.3.0
 - 複数の不具合修正およびセキュリティ強化を実施。
   - mot.c: `get_hex_num()`の戻り値を`unsigned int`から`int`に変更し、呼び出し側でエラーチェックを追加。不正な16進文字を含むMOTファイルを検出可能に

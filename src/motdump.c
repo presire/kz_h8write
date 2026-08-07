@@ -36,6 +36,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <ctype.h>
 #include "mot.h"
 
@@ -47,7 +48,7 @@ void cb_data(
         const unsigned char *buf,
         const int siz)
 {
-    if (siz < 0 || (addr + siz) > sizeof(memory_image)) {
+    if (siz < 0 || (uint64_t)addr + (uint64_t)siz > (uint64_t)sizeof(memory_image)) {
         fprintf(stderr, "MOT file error: address 0x%08X + size %d exceeds memory image boundary\n", addr, siz);
         exit(EXIT_FAILURE);
     }

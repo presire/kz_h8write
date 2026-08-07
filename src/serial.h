@@ -111,6 +111,16 @@ int serial_read_with_timeout(
  */
 int serial_write(SERIAL * s, const unsigned char *buf, const size_t size);
 
+/**
+ * オープン済みシリアルポートのボーレートを変更する.
+ *
+ * @param s シリアルデスクリプタへのポインタ.
+ * @param baud ボーレート.
+ *
+ * @return 成功したら0を返す.
+ */
+int serial_set_baud(SERIAL * s, const enum SerialBaud baud);
+
 #ifdef __cplusplus
 }
 #endif
