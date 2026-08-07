@@ -109,6 +109,27 @@ kz_h8write -3069 -f25 -y -d kzload.mot /dev/ttyUSB0
     `snprintf`に置き換えて安全性を向上 (optparse_callback, main関数)
   - serial_linux.c: devfileのNULLチェックを追加し、`strcpy`を`snprintf`に置き換え
 
+### 2026/03/14 Version 0.3.0
+- 複数の不具合修正およびセキュリティ強化を実施。
+  - mot.c: `get_hex_num()`の戻り値を`unsigned int`から`int`に変更し、呼び出し側でエラーチェックを追加。不正な16進文字を含むMOTファイルを検出可能に
+  - mot.c: `parse_record()`内で`datlen`の上限チェックを追加し、`buf[]`のバッファオーバーフローを防止
+  - kz_h8write.c: `mot_callback()`にアドレス境界チェックを追加。不正なMOTファイルによる`memory_image[]`のバッファオーバーフローを防止
+  - motdump.c: `cb_data()`に同様のアドレス境界チェックを追加
+  - kz_h8write.c: `select_device()`内で`write_request()`の戻り値チェックを追加
+  - serial_linux.c: `serial_close()`にNULLチェックを追加
+  - serial_linux.c: `serial_open()`内で`tcgetattr()`失敗時にfdをクローズするよう修正（リソースリーク対策）
+  - serial_linux.c: `serial_read_with_timeout()`で`poll()`/`read()`のEINTRリトライ処理を追加
+  - serial_windows.c: `serial_close()`にNULLチェックを追加
+  - serial_windows.c: `strcpy`/`strcat`を`snprintf`に置き換えてバッファオーバーフローを防止
+  - serial_windows.c: `GetCommState`/`SetCommState`失敗時に`CloseHandle`を追加（リソースリーク対策）
+  - optparse.c: `"-"`のみの引数に対する文字列長チェックを追加
+  - 機能拡張を実施。
+  - 書き込みベリファイ機能を追加（`-y`オプション）。書き込み後にデバイス側でフラッシュ内容との比較を行い、データ整合性を検証
+  - ボーレート指定オプションを追加（`-b`オプション、9600/19200/38400対応、デフォルト19200）。高速書き込みが可能に
+  - プログレス表示を改善。パーセンテージおよびブロック数（例: `Programming: 75% (6/8 blocks)`）をリアルタイム表示
+  - エラーメッセージを詳細化。全エラー出力に原因説明を付加（例: `Select device failed: Device code mismatch (code=0x08)`）
+  - MOTファイル読み込み時のバイト数表示、シリアルポートオープン時のポート名表示を追加
+
 ### 2026/08/07 Version 0.3.1
 - H8/3069Fハードウェアマニュアル（Rev.2.0）に準拠した仕様違反の修正を実施。
   - kz_h8write.c: ベリファイ機能を0x51（存在しないコマンド）から0x52（メモリリード）方式に再実装。デバイスから読み出したデータとローカルイメージを比較する正しいベリファイに変更
@@ -126,27 +147,6 @@ kz_h8write -3069 -f25 -y -d kzload.mot /dev/ttyUSB0
   - serial_linux.c: `serial_read()`/`serial_read_with_timeout()`で`read()==0`（デバイス切断）をエラーとして検出するよう修正
   - serial_windows.c: `serial_set_baud()`を実装
   - motdump.c: `cb_data()`の境界チェックを同様に64ビット演算に変更
-
-### 2026/03/14 Version 0.3.0
-- 複数の不具合修正およびセキュリティ強化を実施。
-  - mot.c: `get_hex_num()`の戻り値を`unsigned int`から`int`に変更し、呼び出し側でエラーチェックを追加。不正な16進文字を含むMOTファイルを検出可能に
-  - mot.c: `parse_record()`内で`datlen`の上限チェックを追加し、`buf[]`のバッファオーバーフローを防止
-  - kz_h8write.c: `mot_callback()`にアドレス境界チェックを追加。不正なMOTファイルによる`memory_image[]`のバッファオーバーフローを防止
-  - motdump.c: `cb_data()`に同様のアドレス境界チェックを追加
-  - kz_h8write.c: `select_device()`内で`write_request()`の戻り値チェックを追加
-  - serial_linux.c: `serial_close()`にNULLチェックを追加
-  - serial_linux.c: `serial_open()`内で`tcgetattr()`失敗時にfdをクローズするよう修正（リソースリーク対策）
-  - serial_linux.c: `serial_read_with_timeout()`で`poll()`/`read()`のEINTRリトライ処理を追加
-  - serial_windows.c: `serial_close()`にNULLチェックを追加
-  - serial_windows.c: `strcpy`/`strcat`を`snprintf`に置き換えてバッファオーバーフローを防止
-  - serial_windows.c: `GetCommState`/`SetCommState`失敗時に`CloseHandle`を追加（リソースリーク対策）
-  - optparse.c: `"-"`のみの引数に対する文字列長チェックを追加
-- 機能拡張を実施。
-  - 書き込みベリファイ機能を追加（`-y`オプション）。書き込み後にデバイス側でフラッシュ内容との比較を行い、データ整合性を検証
-  - ボーレート指定オプションを追加（`-b`オプション、9600/19200/38400対応、デフォルト19200）。高速書き込みが可能に
-  - プログレス表示を改善。パーセンテージおよびブロック数（例: `Programming: 75% (6/8 blocks)`）をリアルタイム表示
-  - エラーメッセージを詳細化。全エラー出力に原因説明を付加（例: `Select device failed: Device code mismatch (code=0x08)`）
-  - MOTファイル読み込み時のバイト数表示、シリアルポートオープン時のポート名表示を追加
 
 ## 謝辞
 
